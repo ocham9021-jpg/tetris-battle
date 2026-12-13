@@ -128,6 +128,7 @@ func _build_ui() -> void:
 	head.add_child(title)
 	info_l = lbl("", 14, MUTE)
 	info_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	info_l.autowrap_mode = TextServer.AUTOWRAP_OFF
 	head.add_child(info_l)
 	v.add_child(head)
 
@@ -196,7 +197,7 @@ func _build_ui() -> void:
 	lp.add_child(log_l)
 	v.add_child(lp)
 
-	var rules := lbl("무기: 검 6 / 활 5(맨 뒤 적) / 지팡이 3(전체) / 창 5+옆 3 / 도끼 10(느림) / 망치 4+기절 / 단검 3(빠름) / 방패 막기 6 / 갑옷 계속 막기 1\n\n속성(공순블 안 칸마다): 불 화상 · 폭발 옆 적 2 · 풀 씨앗(2턴 뒤 4씩) · 벌레 치명타 30% · 물 적 공격 -2 · 어둠 다음 공격 빗나감 50% · 독 2 쌓기 · 저주 받는 피해 +30% · 바람 속도+1 · 얼음 적 속도-1 · 땅 막기 3 · 금속 속도-1 피해+50% · 빛 내 나쁜 상태 지우기 · 번개 무조건 먼저\n\n준비: 블록을 누르고 판의 칸을 누르면 그 칸이 블록의 왼쪽 위가 돼요. 놓인 블록을 누르면 빠져요.\n전투: 매 턴 공격순서 블록이 랜덤으로 놓여요. 걸린 블록을 눌러 쓸지 고르고 공격! 같은 속도면 순서는 랜덤. 적을 누르면 공격 대상이 바뀌어요.", 13, MUTE)
+	var rules := lbl("무기: 검 6 / 활 5(맨 뒤 적) / 지팡이 3(전체) / 창 5+옆 3 / 도끼 10(느림) / 망치 4+기절 / 단검 3(빠름) / 방패 막기 6 / 갑옷 계속 막기 1\n\n속성(공순블 안 칸마다): 불 화상 · 폭발 옆 적 2 · 풀 씨앗(2턴 뒤 4씩) · 벌레 치명타 30% · 물 적 공격 -2 · 어둠 다음 공격 빗나감 50% · 독 2 쌓기 · 저주 받는 피해 +30% · 바람 속도+1 · 얼음 적 속도-1 · 땅 막기 3 · 금속 속도-1 피해+50% · 빛 내 나쁜 상태 지우기 · 번개 무조건 먼저\n\n준비: 블록을 누르고 판의 빈칸을 누르면 그 칸을 덮도록 놓여요. 놓인 블록을 누르면 빠져요.\n전투: 매 턴 공격순서 블록이 랜덤으로 놓여요. 걸린 블록을 눌러 쓸지 고르고 공격! 같은 속도면 순서는 랜덤. 적을 누르면 공격 대상이 바뀌어요.", 13, MUTE)
 	v.add_child(rules)
 
 	# 결과 창
@@ -453,7 +454,7 @@ func render() -> void:
 			parts.append("%s %d" % [ens[x.i].n, int(x.spd)])
 	if phase == "prep":
 		order_l.text = "준비 중: 블록을 판에 배치하세요. 전투에 들어가면 공격순서 블록이 랜덤으로 놓여요."
-		hint_l.text = "블록을 누르고 판의 칸을 누르면 놓여요. 놓인 블록을 누르면 빠져요."
+		hint_l.text = "블록을 누르고 판의 빈칸을 누르면 그 칸을 덮도록 놓여요. 놓인 블록을 누르면 빠져요."
 	else:
 		order_l.text = "행동 순서: " + (" → ".join(parts) if parts.size() else "고른 블록이 없어요")
 		hint_l.text = "노란 테두리 = 공격순서 블록. 걸린 블록을 눌러 이번 턴에 쓸지 고르세요 (흐린 건 안 씀)."
@@ -575,14 +576,24 @@ func _on_cell(r: int, c: int) -> void:
 	var b: Dictionary = blocks[sel]
 	place.erase(sel)
 	var m2 := occ()
+	# 누른 칸을 덮는 위치 중 들어가는 곳을 찾음
 	var ps := []
-	for cc in b.cs:
-		var p := Vector2i(cc.x + r, cc.y + c)
-		if p.x > 2 or p.y > 2 or m2.has(p):
-			lg("거기엔 안 들어가요")
-			render()
-			return
-		ps.append(p)
+	for anchor in b.cs:
+		var cand := []
+		var ok := true
+		for cc in b.cs:
+			var p := Vector2i(cc.x - anchor.x + r, cc.y - anchor.y + c)
+			if p.x < 0 or p.y < 0 or p.x > 2 or p.y > 2 or m2.has(p):
+				ok = false
+				break
+			cand.append(p)
+		if ok:
+			ps = cand
+			break
+	if ps.is_empty():
+		lg("거기엔 안 들어가요")
+		hint_l.text = "거기엔 안 들어가요! 다른 칸을 누르거나 돌려 보세요."
+		return
 	place[sel] = ps
 	sel = -1
 	render()
