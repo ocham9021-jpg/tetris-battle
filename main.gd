@@ -47,6 +47,10 @@ var busy := false
 var turn := 0
 var sel := -1
 var logs := []
+var phase := "prep"
+var use := {}
+var tie := {}
+var hint_l: Label
 
 var info_l: Label
 var hp_bar: ProgressBar
@@ -161,9 +165,9 @@ func _build_ui() -> void:
 	bc.add_child(board)
 	v.add_child(bc)
 
-	var hint := lbl("노란 테두리 = 공격순서 블록. 이 안에 들어간 칸만 발동하고, 많이 들어간 블록이 빨라요.", 13, MUTE)
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_child(hint)
+	hint_l = lbl("", 13, MUTE)
+	hint_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(hint_l)
 
 	hand_box = HFlowContainer.new()
 	hand_box.alignment = FlowContainer.ALIGNMENT_CENTER
@@ -192,7 +196,7 @@ func _build_ui() -> void:
 	lp.add_child(log_l)
 	v.add_child(lp)
 
-	var rules := lbl("무기: 검 6 / 활 5(맨 뒤 적) / 지팡이 3(전체) / 창 5+옆 3 / 도끼 10(느림) / 망치 4+기절 / 단검 3(빠름) / 방패 막기 6 / 갑옷 계속 막기 1\n\n속성(공순블 안 칸마다): 불 화상 · 폭발 옆 적 2 · 풀 씨앗(2턴 뒤 4씩) · 벌레 치명타 30% · 물 적 공격 -2 · 어둠 다음 공격 빗나감 50% · 독 2 쌓기 · 저주 받는 피해 +30% · 바람 속도+1 · 얼음 적 속도-1 · 땅 막기 3 · 금속 속도-1 피해+50% · 빛 내 나쁜 상태 지우기 · 번개 무조건 먼저\n\n블록을 누르고 판의 칸을 누르면 그 칸이 블록의 왼쪽 위가 돼요. 놓인 블록을 누르면 빠져요. 적을 누르면 공격 대상이 바뀌어요.", 13, MUTE)
+	var rules := lbl("무기: 검 6 / 활 5(맨 뒤 적) / 지팡이 3(전체) / 창 5+옆 3 / 도끼 10(느림) / 망치 4+기절 / 단검 3(빠름) / 방패 막기 6 / 갑옷 계속 막기 1\n\n속성(공순블 안 칸마다): 불 화상 · 폭발 옆 적 2 · 풀 씨앗(2턴 뒤 4씩) · 벌레 치명타 30% · 물 적 공격 -2 · 어둠 다음 공격 빗나감 50% · 독 2 쌓기 · 저주 받는 피해 +30% · 바람 속도+1 · 얼음 적 속도-1 · 땅 막기 3 · 금속 속도-1 피해+50% · 빛 내 나쁜 상태 지우기 · 번개 무조건 먼저\n\n준비: 블록을 누르고 판의 칸을 누르면 그 칸이 블록의 왼쪽 위가 돼요. 놓인 블록을 누르면 빠져요.\n전투: 매 턴 공격순서 블록이 랜덤으로 놓여요. 걸린 블록을 눌러 쓸지 고르고 공격! 같은 속도면 순서는 랜덤. 적을 누르면 공격 대상이 바뀌어요.", 13, MUTE)
 	v.add_child(rules)
 
 	# 결과 창
@@ -269,6 +273,7 @@ func new_block(i: int) -> Dictionary:
 func new_game() -> void:
 	P = {"hp": 50, "max": 50, "gold": 0, "armor": 0, "burn": 0, "poison": 0, "weak": 0, "block": 0}
 	blocks = [new_block(0), new_block(1), new_block(2)]
+	place = {}
 	ord_shape = pick(SH.keys())
 	logs.clear()
 	lg("공격순서 블록 모양: " + ord_shape)
@@ -287,12 +292,23 @@ func new_battle() -> void:
 	var names := []
 	for e in ens:
 		names.append(e.n)
-	lg("적 등장: " + ", ".join(names))
+	lg("다음 적: " + ", ".join(names) + " — 블록을 배치하고 전투 시작!")
+	phase = "prep"
+	ord = {}
+	use = {}
+	sel = -1
+	for e in ens:
+		e.spd = randi_range(e.s0, e.s1)
+	render()
+
+func start_battle() -> void:
+	phase = "battle"
+	sel = -1
+	lg("── 전투 시작 ──")
 	new_turn()
 
 func new_turn() -> void:
 	turn += 1
-	place = {}
 	P.block = 0
 	var cs: Array = SH[ord_shape].duplicate()
 	for _n in randi() % 4:
@@ -314,6 +330,15 @@ func new_turn() -> void:
 				e.spd = min(4, e.spd + turn - 1)
 	if tg >= ens.size() or ens[tg].hp <= 0:
 		tg = _first_alive_idx()
+	tie = {}
+	use = {}
+	for b in blocks:
+		tie["p%d" % b.id] = randf() * 0.5
+		var f = block_info(b)
+		if f != null and f.n > 0:
+			use[b.id] = true
+	for i in ens.size():
+		tie["e%d" % i] = randf() * 0.5
 	sel = -1
 	render()
 
@@ -334,6 +359,8 @@ func occ() -> Dictionary:
 func block_info(b: Dictionary):
 	if not place.has(b.id):
 		return null
+	if phase != "battle":
+		return {"n": -1}
 	var ps: Array = place[b.id]
 	var at := []
 	for i in ps.size():
@@ -364,12 +391,13 @@ func st_txt(o: Dictionary) -> String:
 func queue() -> Array:
 	var q := []
 	for b in blocks:
+		if phase != "battle" or not use.has(b.id): continue
 		var f = block_info(b)
 		if f != null and f.n > 0:
-			q.append({"t": "p", "b": b, "spd": f.spd + 0.1})
+			q.append({"t": "p", "b": b, "spd": f.spd + tie.get("p%d" % b.id, 0.0)})
 	for i in ens.size():
 		if ens[i].hp > 0:
-			q.append({"t": "e", "i": i, "spd": float(ens[i].spd)})
+			q.append({"t": "e", "i": i, "spd": ens[i].spd + tie.get("e%d" % i, 0.0)})
 	q.sort_custom(func(a, b): return a.spd > b.spd)
 	return q
 
@@ -413,6 +441,8 @@ func render() -> void:
 				var bk: Dictionary = blocks[o.id]
 				fill = COL[bk.cl[o.i].k][1]
 				cb.text = "%s\n%s" % [bk.cl[o.i].a, bk.w]
+			if o != null and phase == "battle" and not use.has(o.id):
+				fill = Color(fill, 0.35)
 			style_btn(cb, fill, ACC if inord else Color(0,0,0,0), 5 if inord else 0)
 
 	var parts := []
@@ -421,22 +451,29 @@ func render() -> void:
 			parts.append("[내 %s %s]" % [x.b.w, "번개" if x.spd > 50 else str(int(x.spd))])
 		else:
 			parts.append("%s %d" % [ens[x.i].n, int(x.spd)])
-	order_l.text = "행동 순서: " + (" → ".join(parts) if parts.size() else "블록을 놓아 주세요")
+	if phase == "prep":
+		order_l.text = "준비 중: 블록을 판에 배치하세요. 전투에 들어가면 공격순서 블록이 랜덤으로 놓여요."
+		hint_l.text = "블록을 누르고 판의 칸을 누르면 놓여요. 놓인 블록을 누르면 빠져요."
+	else:
+		order_l.text = "행동 순서: " + (" → ".join(parts) if parts.size() else "고른 블록이 없어요")
+		hint_l.text = "노란 테두리 = 공격순서 블록. 걸린 블록을 눌러 이번 턴에 쓸지 고르세요 (흐린 건 안 씀)."
 
 	for c in hand_box.get_children():
 		c.queue_free()
 	for b in blocks:
 		hand_box.add_child(_hand_card(b))
 
-	go_b.disabled = busy
-	rot_b.disabled = busy or sel < 0
-	clr_b.disabled = busy
+	go_b.text = "전투 시작" if phase == "prep" else "공격!"
+	go_b.disabled = busy or (phase == "prep" and place.is_empty())
+	rot_b.disabled = busy or sel < 0 or phase != "prep"
+	clr_b.disabled = busy or phase != "prep"
 
 func _hand_card(b: Dictionary) -> Button:
 	var btn := Button.new()
 	btn.custom_minimum_size = Vector2(150, 150)
 	var used := place.has(b.id)
-	style_btn(btn, Color(PANEL, 0.5) if used else PANEL, ACC if sel == b.id else Color(0,0,0,0), 4 if sel == b.id else 0)
+	var hl: bool = sel == b.id or (phase == "battle" and use.has(b.id))
+	style_btn(btn, Color(PANEL, 0.5) if used and phase == "prep" else PANEL, ACC if hl else Color(0,0,0,0), 4 if hl else 0)
 	btn.pressed.connect(_on_hand.bind(b.id))
 	var vb := VBoxContainer.new()
 	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -480,7 +517,9 @@ func _hand_card(b: Dictionary) -> Button:
 	var f = block_info(b)
 	var st := "손에 있음"
 	if f != null:
-		st = ("발동 %d칸" % f.n) if f.n > 0 else "발동 안 함"
+		if f.n < 0: st = "판에 놓임"
+		elif f.n == 0: st = "공순블에 안 걸림"
+		else: st = "속도 %s · %s" % ["번개" if f.spd > 50 else str(f.spd), "사용" if use.has(b.id) else "안 씀"]
 	var s_l := lbl(st, 12, MUTE)
 	s_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	s_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -492,6 +531,9 @@ func _hand_card(b: Dictionary) -> Button:
 # ---------- 입력 ----------
 func _on_hand(id: int) -> void:
 	if busy: return
+	if phase == "battle":
+		_toggle_use(id)
+		return
 	place.erase(id)
 	sel = -1 if sel == id else id
 	render()
@@ -511,10 +553,20 @@ func _on_enemy(i: int) -> void:
 		tg = i
 		render()
 
+func _toggle_use(id: int) -> void:
+	var f = block_info(blocks[id])
+	if f == null or f.n <= 0: return
+	if use.has(id): use.erase(id)
+	else: use[id] = true
+	render()
+
 func _on_cell(r: int, c: int) -> void:
 	if busy: return
 	var m := occ()
 	var key := Vector2i(r, c)
+	if phase == "battle":
+		if m.has(key): _toggle_use(m[key].id)
+		return
 	if m.has(key):
 		place.erase(m[key].id)
 		render()
@@ -682,6 +734,9 @@ func show_ov(t: String, p: String, b: String, fn: Callable) -> void:
 
 func _on_go() -> void:
 	if busy: return
+	if phase == "prep":
+		start_battle()
+		return
 	busy = true
 	sel = -1
 	render()
