@@ -384,6 +384,18 @@ func block_info(b: Dictionary):
 	if "번개" in at: s = 99
 	return {"n": at.size(), "at": at, "spd": max(0, s)}
 
+func intent(e: Dictionary) -> String:
+	if e.hp <= 0: return "쓰러짐"
+	if e.stun: return "기절해서 쉼"
+	var d: int = max(0, e.atk + e.bonus - (2 if e.weak else 0))
+	var t := "나에게 공격 %d" % d
+	match e.k:
+		"red": t += " + 화상"
+		"purple": t += " + 독"
+		"blue": t += " + 약화"
+	if e.blind: t += " (빗나갈 수 있음)"
+	return t
+
 func st_txt(o: Dictionary) -> String:
 	var s := []
 	if o.get("burn", 0): s.append("화상%d" % o.burn)
@@ -427,9 +439,9 @@ func render() -> void:
 		var e: Dictionary = ens[i]
 		var b := Button.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 100)
+		b.custom_minimum_size = Vector2(0, 110)
 		b.add_theme_font_size_override("font_size", 14)
-		b.text = "%s\n체력 %d/%d\n공격 %d · 속도 %d\n%s" % [e.n, max(0, e.hp), e.max, e.atk + e.bonus, e.spd, st_txt(e)]
+		b.text = "%s\n체력 %d/%d · 속도 %d\n▶ %s\n%s" % [e.n, max(0, e.hp), e.max, e.spd, intent(e), st_txt(e)]
 		var col: Color = COL[e.k][1]
 		style_btn(b, PANEL if e.hp > 0 else Color(PANEL, 0.4), ACC if i == tg else col, 4 if i == tg else 2)
 		b.pressed.connect(_on_enemy.bind(i))
