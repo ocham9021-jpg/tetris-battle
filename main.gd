@@ -1,0 +1,710 @@
+extends Control
+# 테트리스 블록 전투 - 간단 시험판
+
+const COL := {
+	"red": ["빨강", Color("e53935"), ["불", "폭발"]],
+	"green": ["초록", Color("3fa34d"), ["풀", "벌레"]],
+	"blue": ["파랑", Color("1e63d6"), ["물", "어둠"]],
+	"purple": ["보라", Color("8e3fc4"), ["독", "저주"]],
+	"sky": ["하늘", Color("22a9dc"), ["바람", "얼음"]],
+	"orange": ["주황", Color("f07c00"), ["땅", "금속"]],
+	"yellow": ["노랑", Color("d9ad00"), ["빛", "번개"]],
+}
+# Vector2i(행, 열). 3x3 판이라 I 블록은 빠짐
+const SH := {
+	"O": [Vector2i(0,0), Vector2i(0,1), Vector2i(1,0), Vector2i(1,1)],
+	"T": [Vector2i(0,0), Vector2i(0,1), Vector2i(0,2), Vector2i(1,1)],
+	"L": [Vector2i(0,0), Vector2i(1,0), Vector2i(2,0), Vector2i(2,1)],
+	"J": [Vector2i(0,1), Vector2i(1,1), Vector2i(2,1), Vector2i(2,0)],
+	"S": [Vector2i(0,1), Vector2i(0,2), Vector2i(1,0), Vector2i(1,1)],
+	"Z": [Vector2i(0,0), Vector2i(0,1), Vector2i(1,1), Vector2i(1,2)],
+}
+const WP := ["검", "활", "지팡이", "창", "도끼", "망치", "단검", "방패", "갑옷"]
+# 이름, 색, 체력, 공격력, 최소 속도, 최대 속도
+const EN := [
+	["불도깨비","red",30,5,1,2], ["폭탄 쥐","red",20,3,2,3], ["화염 도마뱀","red",35,6,1,2],
+	["덩굴 벌집","green",35,4,1,2], ["꽃 사마귀","green",25,6,2,3], ["씨앗 나무","green",45,3,1,1],
+	["늪 그림자","blue",30,4,1,3], ["물개구리","blue",25,4,2,3], ["어둠 박쥐","blue",20,4,3,4],
+	["독거미","purple",25,3,2,3], ["저주 인형","purple",30,4,1,2], ["독버섯","purple",40,2,1,1],
+	["눈보라 새","sky",25,5,2,4], ["얼음 늑대","sky",30,5,2,3], ["바람 요정","sky",20,4,1,4],
+	["강철 골렘","orange",50,9,1,1], ["바위 거북","orange",55,4,1,1], ["녹슨 기사","orange",40,5,1,2],
+	["번개 정령","yellow",25,5,3,4], ["빛의 수호자","yellow",35,4,2,3], ["천둥 매","yellow",25,4,3,4],
+]
+
+const BG := Color("1b1640")
+const PANEL := Color("2a2360")
+const ACC := Color("ffd23f")
+const MUTE := Color("b7aee6")
+
+var P := {}
+var blocks := []
+var place := {}
+var ens := []
+var tg := 0
+var ord := {}
+var ord_shape := ""
+var busy := false
+var turn := 0
+var sel := -1
+var logs := []
+
+var info_l: Label
+var hp_bar: ProgressBar
+var pst_l: Label
+var en_box: HBoxContainer
+var order_l: Label
+var board: GridContainer
+var cells := []
+var hand_box: HFlowContainer
+var rot_b: Button
+var clr_b: Button
+var go_b: Button
+var log_l: Label
+var ov: PanelContainer
+var ov_t: Label
+var ov_p: Label
+var ov_b: Button
+var ov_fn: Callable
+
+
+func _ready() -> void:
+	randomize()
+	_build_ui()
+	new_game()
+
+
+# ---------- 화면 만들기 ----------
+func sb(c: Color, r := 12, bc := Color(0,0,0,0), bw := 0) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = c
+	s.set_corner_radius_all(r)
+	s.border_color = bc
+	s.set_border_width_all(bw)
+	s.content_margin_left = 8
+	s.content_margin_right = 8
+	s.content_margin_top = 6
+	s.content_margin_bottom = 6
+	return s
+
+func style_btn(b: Button, c: Color, bc := Color(0,0,0,0), bw := 0, fc := Color.WHITE) -> void:
+	for st in ["normal", "hover", "pressed", "focus", "disabled"]:
+		b.add_theme_stylebox_override(st, sb(c, 12, bc, bw))
+	for fs in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(fs, fc)
+
+func lbl(t := "", size := 16, c := Color.WHITE) -> Label:
+	var l := Label.new()
+	l.text = t
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", c)
+	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	return l
+
+func _build_ui() -> void:
+	var bg := ColorRect.new()
+	bg.color = BG
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	add_child(bg)
+	var sc := ScrollContainer.new()
+	sc.set_anchors_preset(Control.PRESET_FULL_RECT)
+	sc.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	add_child(sc)
+	var m := MarginContainer.new()
+	m.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for side in ["left", "right", "top", "bottom"]:
+		m.add_theme_constant_override("margin_" + side, 14)
+	sc.add_child(m)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	m.add_child(v)
+
+	var head := HBoxContainer.new()
+	var title := lbl("테트리스 블록 전투", 28, Color.WHITE)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	info_l = lbl("", 14, MUTE)
+	info_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	head.add_child(info_l)
+	v.add_child(head)
+
+	hp_bar = ProgressBar.new()
+	hp_bar.show_percentage = false
+	hp_bar.custom_minimum_size = Vector2(0, 14)
+	hp_bar.add_theme_stylebox_override("background", sb(Color(0,0,0,0.4), 7))
+	hp_bar.add_theme_stylebox_override("fill", sb(Color("4ee07a"), 7))
+	v.add_child(hp_bar)
+	pst_l = lbl("", 13, MUTE)
+	v.add_child(pst_l)
+
+	en_box = HBoxContainer.new()
+	en_box.add_theme_constant_override("separation", 8)
+	v.add_child(en_box)
+
+	var op := PanelContainer.new()
+	op.add_theme_stylebox_override("panel", sb(PANEL))
+	order_l = lbl("", 14)
+	op.add_child(order_l)
+	v.add_child(op)
+
+	var bc := CenterContainer.new()
+	board = GridContainer.new()
+	board.columns = 3
+	board.add_theme_constant_override("h_separation", 6)
+	board.add_theme_constant_override("v_separation", 6)
+	for i in 9:
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(96, 96)
+		b.add_theme_font_size_override("font_size", 15)
+		b.pressed.connect(_on_cell.bind(i / 3, i % 3))
+		board.add_child(b)
+		cells.append(b)
+	bc.add_child(board)
+	v.add_child(bc)
+
+	var hint := lbl("노란 테두리 = 공격순서 블록. 이 안에 들어간 칸만 발동하고, 많이 들어간 블록이 빨라요.", 13, MUTE)
+	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(hint)
+
+	hand_box = HFlowContainer.new()
+	hand_box.alignment = FlowContainer.ALIGNMENT_CENTER
+	hand_box.add_theme_constant_override("h_separation", 8)
+	hand_box.add_theme_constant_override("v_separation", 8)
+	v.add_child(hand_box)
+
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 8)
+	rot_b = _mk_btn("돌리기", Color("3c3480"), Color.WHITE)
+	rot_b.pressed.connect(_on_rot)
+	clr_b = _mk_btn("다 빼기", Color("3c3480"), Color.WHITE)
+	clr_b.pressed.connect(_on_clear)
+	go_b = _mk_btn("전투!", ACC, Color("221a00"))
+	go_b.pressed.connect(_on_go)
+	for b in [rot_b, clr_b, go_b]:
+		row.add_child(b)
+	v.add_child(row)
+
+	var lp := PanelContainer.new()
+	lp.add_theme_stylebox_override("panel", sb(Color(0,0,0,0.3)))
+	lp.custom_minimum_size = Vector2(0, 160)
+	log_l = lbl("", 14)
+	log_l.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	lp.add_child(log_l)
+	v.add_child(lp)
+
+	var rules := lbl("무기: 검 6 / 활 5(맨 뒤 적) / 지팡이 3(전체) / 창 5+옆 3 / 도끼 10(느림) / 망치 4+기절 / 단검 3(빠름) / 방패 막기 6 / 갑옷 계속 막기 1\n\n속성(공순블 안 칸마다): 불 화상 · 폭발 옆 적 2 · 풀 씨앗(2턴 뒤 4씩) · 벌레 치명타 30% · 물 적 공격 -2 · 어둠 다음 공격 빗나감 50% · 독 2 쌓기 · 저주 받는 피해 +30% · 바람 속도+1 · 얼음 적 속도-1 · 땅 막기 3 · 금속 속도-1 피해+50% · 빛 내 나쁜 상태 지우기 · 번개 무조건 먼저\n\n블록을 누르고 판의 칸을 누르면 그 칸이 블록의 왼쪽 위가 돼요. 놓인 블록을 누르면 빠져요. 적을 누르면 공격 대상이 바뀌어요.", 13, MUTE)
+	v.add_child(rules)
+
+	# 결과 창
+	ov = PanelContainer.new()
+	ov.add_theme_stylebox_override("panel", sb(PANEL, 18, ACC, 3))
+	ov.set_anchors_preset(Control.PRESET_CENTER)
+	ov.custom_minimum_size = Vector2(320, 200)
+	ov.position = Vector2(-160, -100)
+	var ovv := VBoxContainer.new()
+	ovv.alignment = BoxContainer.ALIGNMENT_CENTER
+	ovv.add_theme_constant_override("separation", 12)
+	ov_t = lbl("", 28, ACC)
+	ov_t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ov_p = lbl("", 16)
+	ov_p.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ov_b = _mk_btn("", ACC, Color("221a00"))
+	ov_b.pressed.connect(func(): ov.visible = false; ov_fn.call())
+	ovv.add_child(ov_t)
+	ovv.add_child(ov_p)
+	ovv.add_child(ov_b)
+	ov.add_child(ovv)
+	ov.visible = false
+	add_child(ov)
+
+func _mk_btn(t: String, c: Color, fc: Color) -> Button:
+	var b := Button.new()
+	b.text = t
+	b.custom_minimum_size = Vector2(100, 48)
+	b.add_theme_font_size_override("font_size", 18)
+	style_btn(b, c, Color(0,0,0,0), 0, fc)
+	return b
+
+
+# ---------- 도우미 ----------
+func pick(a: Array):
+	return a[randi() % a.size()]
+
+func norm(cs: Array) -> Array:
+	var mr := 99
+	var mc := 99
+	for c in cs:
+		mr = min(mr, c.x)
+		mc = min(mc, c.y)
+	var out := []
+	for c in cs:
+		out.append(Vector2i(c.x - mr, c.y - mc))
+	return out
+
+func rot(cs: Array) -> Array:
+	var out := []
+	for c in cs:
+		out.append(Vector2i(c.y, -c.x))
+	return norm(out)
+
+func lg(t: String) -> void:
+	logs.push_front(t)
+	if logs.size() > 40:
+		logs.pop_back()
+	log_l.text = "\n".join(logs.slice(0, 9))
+
+func wait(s: float) -> void:
+	await get_tree().create_timer(s).timeout
+
+
+# ---------- 게임 진행 ----------
+func new_block(i: int) -> Dictionary:
+	var s: String = pick(SH.keys())
+	var cl := []
+	for _n in 4:
+		var k: String = pick(COL.keys())
+		cl.append({"k": k, "a": pick(COL[k][2])})
+	return {"id": i, "s": s, "cs": SH[s].duplicate(), "w": pick(WP), "cl": cl}
+
+func new_game() -> void:
+	P = {"hp": 50, "max": 50, "gold": 0, "armor": 0, "burn": 0, "poison": 0, "weak": 0, "block": 0}
+	blocks = [new_block(0), new_block(1), new_block(2)]
+	ord_shape = pick(SH.keys())
+	logs.clear()
+	lg("공격순서 블록 모양: " + ord_shape)
+	new_battle()
+
+func new_battle() -> void:
+	ens = []
+	for _n in randi_range(1, 2):
+		var e: Array = pick(EN)
+		ens.append({"n": e[0], "k": e[1], "hp": e[2], "max": e[2], "atk": e[3], "s0": e[4], "s1": e[5],
+			"spd": 0, "burn": 0, "poison": 0, "seed": 0, "seedT": 0, "curse": 0, "weak": 0,
+			"blind": false, "stun": false, "bonus": 0})
+	tg = 0
+	P.armor = 0
+	turn = 0
+	var names := []
+	for e in ens:
+		names.append(e.n)
+	lg("적 등장: " + ", ".join(names))
+	new_turn()
+
+func new_turn() -> void:
+	turn += 1
+	place = {}
+	P.block = 0
+	var cs: Array = SH[ord_shape].duplicate()
+	for _n in randi() % 4:
+		cs = rot(cs)
+	var h := 0
+	var w := 0
+	for c in cs:
+		h = max(h, c.x + 1)
+		w = max(w, c.y + 1)
+	var orr := randi() % (4 - h)
+	var occ_c := randi() % (4 - w)
+	ord = {}
+	for c in cs:
+		ord[Vector2i(c.x + orr, c.y + occ_c)] = true
+	for e in ens:
+		if e.hp > 0:
+			e.spd = randi_range(e.s0, e.s1)
+			if e.n == "바람 요정":
+				e.spd = min(4, e.spd + turn - 1)
+	if tg >= ens.size() or ens[tg].hp <= 0:
+		tg = _first_alive_idx()
+	sel = -1
+	render()
+
+func _first_alive_idx() -> int:
+	for i in ens.size():
+		if ens[i].hp > 0:
+			return i
+	return 0
+
+func occ() -> Dictionary:
+	var m := {}
+	for id in place:
+		var ps: Array = place[id]
+		for i in ps.size():
+			m[ps[i]] = {"id": id, "i": i}
+	return m
+
+func block_info(b: Dictionary):
+	if not place.has(b.id):
+		return null
+	var ps: Array = place[b.id]
+	var at := []
+	for i in ps.size():
+		if ord.has(ps[i]):
+			at.append(b.cl[i].a)
+	if at.is_empty():
+		return {"n": 0}
+	var s := at.size()
+	for a in at:
+		if a == "바람": s += 1
+		if a == "금속": s -= 1
+	if b.w == "단검": s += 1
+	if b.w == "도끼": s -= 1
+	if "번개" in at: s = 99
+	return {"n": at.size(), "at": at, "spd": max(0, s)}
+
+func st_txt(o: Dictionary) -> String:
+	var s := []
+	if o.get("burn", 0): s.append("화상%d" % o.burn)
+	if o.get("poison", 0): s.append("독%d" % o.poison)
+	if o.get("seed", 0): s.append("씨앗%d" % o.seed)
+	if o.get("curse", 0): s.append("저주")
+	if o.get("weak", 0): s.append("약화")
+	if o.get("blind", false): s.append("어둠")
+	if o.get("stun", false): s.append("기절")
+	return " · ".join(s)
+
+func queue() -> Array:
+	var q := []
+	for b in blocks:
+		var f = block_info(b)
+		if f != null and f.n > 0:
+			q.append({"t": "p", "b": b, "spd": f.spd + 0.1})
+	for i in ens.size():
+		if ens[i].hp > 0:
+			q.append({"t": "e", "i": i, "spd": float(ens[i].spd)})
+	q.sort_custom(func(a, b): return a.spd > b.spd)
+	return q
+
+func alive() -> Array:
+	return ens.filter(func(e): return e.hp > 0)
+
+
+# ---------- 그리기 ----------
+func render() -> void:
+	info_l.text = "체력 %d/%d\n골드 %d · %d턴" % [P.hp, P.max, P.gold, turn]
+	hp_bar.max_value = P.max
+	hp_bar.value = max(0, P.hp)
+	var ps := st_txt(P)
+	if P.armor: ps += (" · " if ps != "" else "") + "갑옷%d" % P.armor
+	pst_l.text = ps
+
+	for c in en_box.get_children():
+		c.queue_free()
+	for i in ens.size():
+		var e: Dictionary = ens[i]
+		var b := Button.new()
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.custom_minimum_size = Vector2(0, 100)
+		b.add_theme_font_size_override("font_size", 14)
+		b.text = "%s\n체력 %d/%d\n공격 %d · 속도 %d\n%s" % [e.n, max(0, e.hp), e.max, e.atk + e.bonus, e.spd, st_txt(e)]
+		var col: Color = COL[e.k][1]
+		style_btn(b, PANEL if e.hp > 0 else Color(PANEL, 0.4), ACC if i == tg else col, 4 if i == tg else 2)
+		b.pressed.connect(_on_enemy.bind(i))
+		en_box.add_child(b)
+
+	var m := occ()
+	for r in 3:
+		for c in 3:
+			var cb: Button = cells[r * 3 + c]
+			var key := Vector2i(r, c)
+			var o = m.get(key)
+			var inord := ord.has(key)
+			var fill := Color(0, 0, 0, 0.35)
+			cb.text = ""
+			if o != null:
+				var bk: Dictionary = blocks[o.id]
+				fill = COL[bk.cl[o.i].k][1]
+				cb.text = "%s\n%s" % [bk.cl[o.i].a, bk.w]
+			style_btn(cb, fill, ACC if inord else Color(0,0,0,0), 5 if inord else 0)
+
+	var parts := []
+	for x in queue():
+		if x.t == "p":
+			parts.append("[내 %s %s]" % [x.b.w, "번개" if x.spd > 50 else str(int(x.spd))])
+		else:
+			parts.append("%s %d" % [ens[x.i].n, int(x.spd)])
+	order_l.text = "행동 순서: " + (" → ".join(parts) if parts.size() else "블록을 놓아 주세요")
+
+	for c in hand_box.get_children():
+		c.queue_free()
+	for b in blocks:
+		hand_box.add_child(_hand_card(b))
+
+	go_b.disabled = busy
+	rot_b.disabled = busy or sel < 0
+	clr_b.disabled = busy
+
+func _hand_card(b: Dictionary) -> Button:
+	var btn := Button.new()
+	btn.custom_minimum_size = Vector2(150, 150)
+	var used := place.has(b.id)
+	style_btn(btn, Color(PANEL, 0.5) if used else PANEL, ACC if sel == b.id else Color(0,0,0,0), 4 if sel == b.id else 0)
+	btn.pressed.connect(_on_hand.bind(b.id))
+	var vb := VBoxContainer.new()
+	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var t := lbl("%s  (%s)" % [b.w, b.s], 16)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(t)
+	var h := 0
+	var w := 0
+	for c in b.cs:
+		h = max(h, c.x + 1)
+		w = max(w, c.y + 1)
+	var g := GridContainer.new()
+	g.columns = w
+	g.add_theme_constant_override("h_separation", 2)
+	g.add_theme_constant_override("v_separation", 2)
+	g.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	g.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	var idx := {}
+	for i in b.cs.size():
+		idx[b.cs[i]] = i
+	for r in h:
+		for c in w:
+			var cell := PanelContainer.new()
+			cell.custom_minimum_size = Vector2(28, 28)
+			cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var k := Vector2i(r, c)
+			if idx.has(k):
+				var cl: Dictionary = b.cl[idx[k]]
+				cell.add_theme_stylebox_override("panel", sb(COL[cl.k][1], 5))
+				var cl_l := lbl(cl.a, 10)
+				cl_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				cl_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				cell.add_child(cl_l)
+			else:
+				cell.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+			g.add_child(cell)
+	vb.add_child(g)
+	var f = block_info(b)
+	var st := "손에 있음"
+	if f != null:
+		st = ("발동 %d칸" % f.n) if f.n > 0 else "발동 안 함"
+	var s_l := lbl(st, 12, MUTE)
+	s_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	s_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vb.add_child(s_l)
+	btn.add_child(vb)
+	return btn
+
+
+# ---------- 입력 ----------
+func _on_hand(id: int) -> void:
+	if busy: return
+	place.erase(id)
+	sel = -1 if sel == id else id
+	render()
+
+func _on_rot() -> void:
+	if sel < 0 or busy: return
+	blocks[sel].cs = rot(blocks[sel].cs)
+	render()
+
+func _on_clear() -> void:
+	if busy: return
+	place = {}
+	render()
+
+func _on_enemy(i: int) -> void:
+	if ens[i].hp > 0:
+		tg = i
+		render()
+
+func _on_cell(r: int, c: int) -> void:
+	if busy: return
+	var m := occ()
+	var key := Vector2i(r, c)
+	if m.has(key):
+		place.erase(m[key].id)
+		render()
+		return
+	if sel < 0: return
+	var b: Dictionary = blocks[sel]
+	place.erase(sel)
+	var m2 := occ()
+	var ps := []
+	for cc in b.cs:
+		var p := Vector2i(cc.x + r, cc.y + c)
+		if p.x > 2 or p.y > 2 or m2.has(p):
+			lg("거기엔 안 들어가요")
+			render()
+			return
+		ps.append(p)
+	place[sel] = ps
+	sel = -1
+	render()
+
+
+# ---------- 전투 ----------
+func hit_e(e: Dictionary, d: int, why := "") -> void:
+	if e.hp <= 0: return
+	if e.curse: d = roundi(d * 1.3)
+	e.hp -= d
+	lg("%s에게 %d 피해%s" % [e.n, d, (" (" + why + ")") if why != "" else ""])
+	if e.hp <= 0:
+		lg(e.n + " 쓰러짐!")
+		if e.n == "폭탄 쥐":
+			hit_p(8, "폭탄 쥐 폭발")
+
+func hit_p(d: int, why := "") -> void:
+	d = max(0, d - P.armor)
+	var bl: int = min(P.block, d)
+	P.block -= bl
+	d -= bl
+	P.hp -= d
+	lg("내가 %d 피해%s%s" % [d, (" (%d 막음)" % bl) if bl else "", (" - " + why) if why != "" else ""])
+
+func p_act(b: Dictionary) -> void:
+	var f = block_info(b)
+	if f == null or f.n == 0: return
+	var at: Array = f.at
+	var t: Dictionary
+	if tg < ens.size() and ens[tg].hp > 0:
+		t = ens[tg]
+	else:
+		var al0 := alive()
+		if al0.is_empty(): return
+		t = al0[0]
+	var mul := 1.0
+	for a in at:
+		if a == "금속": mul *= 1.5
+	for a in at:
+		if a == "벌레" and randf() < 0.3:
+			mul *= 2.0
+			lg("벌침 치명타!")
+			break
+	var dm := func(n: int) -> int: return max(0, roundi(n * mul) - (2 if P.weak else 0))
+	lg("▶ 내 %s 발동 (%s)" % [b.w, ",".join(at)])
+	var al := alive()
+	match b.w:
+		"검": hit_e(t, dm.call(6))
+		"활":
+			t = al[al.size() - 1]
+			hit_e(t, dm.call(5))
+		"지팡이":
+			for e in al: hit_e(e, dm.call(3))
+		"창":
+			hit_e(t, dm.call(5))
+			for e in al:
+				if e != t:
+					hit_e(e, dm.call(3))
+					break
+		"도끼": hit_e(t, dm.call(10))
+		"망치":
+			hit_e(t, dm.call(4))
+			t.stun = true
+			lg(t.n + " 기절")
+		"단검": hit_e(t, dm.call(3))
+		"방패":
+			P.block += 6
+			lg("방패로 6 막기 준비")
+		"갑옷":
+			if P.armor < 3: P.armor += 1
+			lg("갑옷 %d" % P.armor)
+	for a in at:
+		match a:
+			"불": t.burn += 2
+			"폭발":
+				for e in alive():
+					if e != t: hit_e(e, 2, "폭발")
+			"풀":
+				t.seed += 1
+				if t.seedT == 0: t.seedT = 2
+			"물": t.weak = 2
+			"어둠": t.blind = true
+			"독": t.poison += 2
+			"저주": t.curse = 2
+			"얼음": t.spd = max(0, t.spd - 1)
+			"땅": P.block += 3
+			"빛":
+				P.burn = 0
+				P.poison = 0
+				P.weak = 0
+				lg("빛: 나쁜 상태 지움")
+
+func e_act(e: Dictionary) -> void:
+	if e.hp <= 0: return
+	if e.stun:
+		e.stun = false
+		lg(e.n + "은 기절해서 못 움직임")
+		return
+	if e.blind:
+		e.blind = false
+		if randf() < 0.5:
+			lg(e.n + "의 공격이 빗나감")
+			return
+	hit_p(max(0, e.atk + e.bonus - (2 if e.weak else 0)), e.n)
+	match e.k:
+		"red": P.burn += 2
+		"purple": P.poison += 1
+		"blue": P.weak = 2
+	if e.n == "녹슨 기사": e.bonus += 1
+
+func tick() -> void:
+	for e in ens:
+		if e.hp <= 0: continue
+		if e.burn:
+			hit_e(e, 2, "화상")
+			e.burn -= 1
+		if e.poison: hit_e(e, e.poison, "독")
+		if e.seed:
+			e.seedT -= 1
+			if e.seedT <= 0:
+				hit_e(e, 4 * e.seed, "씨앗 터짐")
+				e.seed = 0
+				e.seedT = 0
+		if e.curse: e.curse -= 1
+		if e.weak: e.weak -= 1
+	if P.burn:
+		hit_p(2 + P.armor, "화상")
+		P.burn -= 1
+	if P.poison: hit_p(P.poison + P.armor, "독")
+	if P.weak: P.weak -= 1
+
+func is_over() -> bool:
+	if P.hp <= 0:
+		show_ov("패배", "체력이 0이 됐어요.", "다시 시작", new_game)
+		return true
+	if alive().is_empty():
+		var g := 50 * ens.size()
+		P.gold += g
+		show_ov("승리!", "%d골드를 얻었어요. (%d턴)" % [g, turn], "다음 전투", new_battle)
+		return true
+	return false
+
+func show_ov(t: String, p: String, b: String, fn: Callable) -> void:
+	ov_t.text = t
+	ov_p.text = p
+	ov_b.text = b
+	ov_fn = fn
+	ov.visible = true
+
+func _on_go() -> void:
+	if busy: return
+	busy = true
+	sel = -1
+	render()
+	lg("── %d턴 ──" % turn)
+	var done := {}
+	while true:
+		var q := queue().filter(func(x): return not done.has(("p%d" % x.b.id) if x.t == "p" else ("e%d" % x.i)))
+		if q.is_empty(): break
+		var x: Dictionary = q[0]
+		done[("p%d" % x.b.id) if x.t == "p" else ("e%d" % x.i)] = true
+		if x.t == "p":
+			p_act(x.b)
+		else:
+			e_act(ens[x.i])
+		render()
+		await wait(0.5)
+		if is_over():
+			busy = false
+			render()
+			return
+	tick()
+	render()
+	await wait(0.3)
+	busy = false
+	if not is_over():
+		new_turn()
