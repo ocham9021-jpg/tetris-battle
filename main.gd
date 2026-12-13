@@ -51,6 +51,8 @@ var phase := "prep"
 var use := {}
 var tie := {}
 var hint_l: Label
+var order_p: PanelContainer
+var phase_l: Label
 
 var info_l: Label
 var hp_bar: ProgressBar
@@ -141,15 +143,19 @@ func _build_ui() -> void:
 	pst_l = lbl("", 13, MUTE)
 	v.add_child(pst_l)
 
+	phase_l = lbl("", 22, ACC)
+	phase_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(phase_l)
+
 	en_box = HBoxContainer.new()
 	en_box.add_theme_constant_override("separation", 8)
 	v.add_child(en_box)
 
-	var op := PanelContainer.new()
-	op.add_theme_stylebox_override("panel", sb(PANEL))
+	order_p = PanelContainer.new()
+	order_p.add_theme_stylebox_override("panel", sb(PANEL))
 	order_l = lbl("", 14)
-	op.add_child(order_l)
-	v.add_child(op)
+	order_p.add_child(order_l)
+	v.add_child(order_p)
 
 	var bc := CenterContainer.new()
 	board = GridContainer.new()
@@ -225,7 +231,7 @@ func _build_ui() -> void:
 func _mk_btn(t: String, c: Color, fc: Color) -> Button:
 	var b := Button.new()
 	b.text = t
-	b.custom_minimum_size = Vector2(100, 48)
+	b.custom_minimum_size = Vector2(110, 48)
 	b.add_theme_font_size_override("font_size", 18)
 	style_btn(b, c, Color(0,0,0,0), 0, fc)
 	return b
@@ -282,6 +288,16 @@ func new_game() -> void:
 
 func new_battle() -> void:
 	ens = []
+	phase = "prep"
+	ord = {}
+	use = {}
+	sel = -1
+	turn = 0
+	lg("전투 전 준비: 블록을 배치하세요")
+	render()
+
+func start_battle() -> void:
+	ens = []
 	for _n in randi_range(1, 2):
 		var e: Array = pick(EN)
 		ens.append({"n": e[0], "k": e[1], "hp": e[2], "max": e[2], "atk": e[3], "s0": e[4], "s1": e[5],
@@ -293,19 +309,9 @@ func new_battle() -> void:
 	var names := []
 	for e in ens:
 		names.append(e.n)
-	lg("다음 적: " + ", ".join(names) + " — 블록을 배치하고 전투 시작!")
-	phase = "prep"
-	ord = {}
-	use = {}
-	sel = -1
-	for e in ens:
-		e.spd = randi_range(e.s0, e.s1)
-	render()
-
-func start_battle() -> void:
 	phase = "battle"
 	sel = -1
-	lg("── 전투 시작 ──")
+	lg("── 전투 시작: " + ", ".join(names) + " ──")
 	new_turn()
 
 func new_turn() -> void:
@@ -452,6 +458,9 @@ func render() -> void:
 			parts.append("[내 %s %s]" % [x.b.w, "번개" if x.spd > 50 else str(int(x.spd))])
 		else:
 			parts.append("%s %d" % [ens[x.i].n, int(x.spd)])
+	en_box.visible = phase == "battle"
+	order_p.visible = phase == "battle"
+	phase_l.text = "전투 전 준비" if phase == "prep" else "전투 중"
 	if phase == "prep":
 		order_l.text = "준비 중: 블록을 판에 배치하세요. 전투에 들어가면 공격순서 블록이 랜덤으로 놓여요."
 		hint_l.text = "블록을 누르고 판의 빈칸을 누르면 그 칸을 덮도록 놓여요. 놓인 블록을 누르면 빠져요."
@@ -464,7 +473,7 @@ func render() -> void:
 	for b in blocks:
 		hand_box.add_child(_hand_card(b))
 
-	go_b.text = "전투 시작" if phase == "prep" else "공격!"
+	go_b.text = "전투하러 가기" if phase == "prep" else "공격!"
 	go_b.disabled = busy or (phase == "prep" and place.is_empty())
 	rot_b.disabled = busy or sel < 0 or phase != "prep"
 	clr_b.disabled = busy or phase != "prep"
