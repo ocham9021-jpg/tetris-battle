@@ -49,6 +49,8 @@ var sel := -1
 var logs := []
 var phase := "prep"
 var use := {}
+var order := []
+const BLK := [Color("ffffff"), Color("ff7ad9"), Color("9dff5c")]
 var tie := {}
 var hint_l: Label
 var order_p: PanelContainer
@@ -360,12 +362,11 @@ func new_turn() -> void:
 		tg = _first_alive_idx()
 	tie = {}
 	use = {}
+	order = []
 	on_col = {}
 	for b in blocks:
-		tie["p%d" % b.id] = randf() * 0.5
-		var f = block_info(b)
-		if f != null and f.n > 0:
-			use[b.id] = true
+		pass
+	tie["p"] = randf() * 0.5
 	for i in ens.size():
 		tie["e%d" % i] = randf() * 0.5
 	sel = -1
@@ -434,11 +435,18 @@ func st_txt(o: Dictionary) -> String:
 
 func queue() -> Array:
 	var q := []
-	for b in blocks:
-		if phase != "battle" or not use.has(b.id): continue
-		var f = block_info(b)
-		if f != null and f.n > 0:
-			q.append({"t": "p", "b": b, "spd": f.spd + tie.get("p%d" % b.id, 0.0)})
+	if phase == "battle":
+		var picked := []
+		var slots := []
+		for id in order:
+			var f = block_info(blocks[id])
+			if f != null and f.n > 0:
+				picked.append(blocks[id])
+				slots.append(f.spd)
+		slots.sort()
+		slots.reverse()
+		for k in picked.size():
+			q.append({"t": "p", "b": picked[k], "spd": slots[k] + tie.get("p", 0.25) - k * 0.001})
 	for i in ens.size():
 		if ens[i].hp > 0:
 			q.append({"t": "e", "i": i, "spd": ens[i].spd + tie.get("e%d" % i, 0.0)})
@@ -484,12 +492,18 @@ func render() -> void:
 			if o != null:
 				var bk: Dictionary = blocks[o.id]
 				fill = COL[bk.cl[o.i].k][1]
-				cb.text = "%s\n%s" % [bk.cl[o.i].a, bk.w]
+				cb.text = "%d %s\n%s" % [o.id + 1, bk.w, bk.cl[o.i].a]
 			if o != null and phase == "battle":
 				var ck: String = blocks[o.id].cl[o.i].k
-				if not use.has(o.id) or (inord and not on_col.has(ck)) or not inord:
+				if not inord or not on_col.has(ck):
 					fill = Color(fill, 0.35)
-			style_btn(cb, fill, ACC if inord else Color(0,0,0,0), 5 if inord else 0)
+			var st := sb(fill, 10, BLK[o.id] if o != null else Color(0,0,0,0), 4 if o != null else 0)
+			if inord:
+				st.shadow_color = ACC
+				st.shadow_size = 6
+			for nm in ["normal", "hover", "pressed", "focus", "disabled"]:
+				cb.add_theme_stylebox_override(nm, st)
+			cb.add_theme_color_override("font_color", Color.WHITE)
 
 	var parts := []
 	for x in queue():
@@ -512,7 +526,7 @@ func render() -> void:
 		var cols := []
 		for k in on_col: cols.append(COL[k][0])
 		order_l.text = "행동 순서: " + (" → ".join(parts) if parts.size() else "고른 블록이 없어요") + "\n쓸 색: " + (", ".join(cols) if cols.size() else "없음 (공순블 안 칸을 눌러 한 색을 골라요)")
-		hint_l.text = "노란 테두리 안 칸을 누르면 그 색이 전부 켜져요. 한 턴에 한 색만 쓸 수 있어요. 아래 블록 카드를 누르면 그 블록을 쓸지 고를 수 있어요."
+		hint_l.text = "노랗게 빛나는 칸 = 공격순서 블록. 그 안 칸을 누르면 그 색이 켜져요(한 턴에 한 색). 아래 블록 카드를 누른 순서가 내 공격 순서예요. 속도는 공순블에 걸린 칸 수로 정해져요."
 
 	for c in hand_box.get_children():
 		c.queue_free()
@@ -529,13 +543,13 @@ func _hand_card(b: Dictionary) -> Button:
 	btn.custom_minimum_size = Vector2(150, 150)
 	var used := place.has(b.id)
 	var hl: bool = sel == b.id or (phase == "battle" and use.has(b.id))
-	style_btn(btn, Color(PANEL, 0.5) if used and phase == "prep" else PANEL, ACC if hl else Color(0,0,0,0), 4 if hl else 0)
+	style_btn(btn, Color(PANEL, 0.5) if used and phase == "prep" else PANEL, ACC if hl else BLK[b.id], 5 if hl else 2)
 	btn.pressed.connect(_on_hand.bind(b.id))
 	var vb := VBoxContainer.new()
 	vb.set_anchors_preset(Control.PRESET_FULL_RECT)
 	vb.alignment = BoxContainer.ALIGNMENT_CENTER
 	vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var t := lbl("%s  (%s)" % [b.w, b.s], 16)
+	var t := lbl("%d  %s (%s)" % [b.id + 1, b.w, b.s], 16)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vb.add_child(t)
@@ -575,7 +589,7 @@ func _hand_card(b: Dictionary) -> Button:
 	if f != null:
 		if f.n < 0: st = "판에 놓임"
 		elif f.n == 0: st = "공순블에 안 걸림"
-		else: st = "속도 %s · %s" % ["번개" if f.spd > 50 else str(f.spd), "사용" if use.has(b.id) else "안 씀"]
+		else: st = ("순서 %d번" % (order.find(b.id) + 1)) if use.has(b.id) else "눌러서 순서 넣기"
 	var s_l := lbl(st, 12, MUTE)
 	s_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	s_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -617,8 +631,12 @@ func _on_enemy(i: int) -> void:
 func _toggle_use(id: int) -> void:
 	var f = block_info(blocks[id])
 	if f == null or f.n <= 0: return
-	if use.has(id): use.erase(id)
-	else: use[id] = true
+	if use.has(id):
+		use.erase(id)
+		order.erase(id)
+	else:
+		use[id] = true
+		order.append(id)
 	render()
 
 func _on_cell(r: int, c: int) -> void:
