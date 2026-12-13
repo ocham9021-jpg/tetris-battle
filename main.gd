@@ -53,6 +53,9 @@ var tie := {}
 var hint_l: Label
 var order_p: PanelContainer
 var phase_l: Label
+var shape_box: HBoxContainer
+var shape_l: Label
+var first_battle := true
 
 var info_l: Label
 var hp_bar: ProgressBar
@@ -146,6 +149,21 @@ func _build_ui() -> void:
 	phase_l = lbl("", 22, ACC)
 	phase_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(phase_l)
+
+	shape_l = lbl("", 14, MUTE)
+	shape_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(shape_l)
+	shape_box = HBoxContainer.new()
+	shape_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	shape_box.add_theme_constant_override("separation", 6)
+	for k in SH.keys():
+		var sbn := Button.new()
+		sbn.text = k
+		sbn.custom_minimum_size = Vector2(64, 48)
+		sbn.add_theme_font_size_override("font_size", 20)
+		sbn.pressed.connect(_on_shape.bind(k))
+		shape_box.add_child(sbn)
+	v.add_child(shape_box)
 
 	en_box = HBoxContainer.new()
 	en_box.add_theme_constant_override("separation", 8)
@@ -281,9 +299,9 @@ func new_game() -> void:
 	P = {"hp": 50, "max": 50, "gold": 0, "armor": 0, "burn": 0, "poison": 0, "weak": 0, "block": 0}
 	blocks = [new_block(0), new_block(1), new_block(2)]
 	place = {}
-	ord_shape = pick(SH.keys())
+	ord_shape = ""
+	first_battle = true
 	logs.clear()
-	lg("공격순서 블록 모양: " + ord_shape)
 	new_battle()
 
 func new_battle() -> void:
@@ -297,6 +315,8 @@ func new_battle() -> void:
 	render()
 
 func start_battle() -> void:
+	first_battle = false
+	lg("공격순서 블록 모양: " + ord_shape)
 	ens = []
 	for _n in randi_range(1, 2):
 		var e: Array = pick(EN)
@@ -471,6 +491,11 @@ func render() -> void:
 		else:
 			parts.append("%s %d" % [ens[x.i].n, int(x.spd)])
 	en_box.visible = phase == "battle"
+	shape_box.visible = phase == "prep" and first_battle
+	shape_l.visible = shape_box.visible
+	shape_l.text = "공격순서 블록 모양을 골라요 (처음 한 번만)" + ((" — 지금: " + ord_shape) if ord_shape != "" else "")
+	for sbn in shape_box.get_children():
+		style_btn(sbn, ACC if sbn.text == ord_shape else Color("3c3480"), Color(0,0,0,0), 0, Color("221a00") if sbn.text == ord_shape else Color.WHITE)
 	order_p.visible = phase == "battle"
 	phase_l.text = "전투 전 준비" if phase == "prep" else "전투 중"
 	if phase == "prep":
@@ -486,7 +511,7 @@ func render() -> void:
 		hand_box.add_child(_hand_card(b))
 
 	go_b.text = "전투하러 가기" if phase == "prep" else "공격!"
-	go_b.disabled = busy or (phase == "prep" and place.is_empty())
+	go_b.disabled = busy or (phase == "prep" and (place.is_empty() or ord_shape == ""))
 	rot_b.disabled = busy or sel < 0 or phase != "prep"
 	clr_b.disabled = busy or phase != "prep"
 
@@ -551,6 +576,11 @@ func _hand_card(b: Dictionary) -> Button:
 
 
 # ---------- 입력 ----------
+func _on_shape(k: String) -> void:
+	if phase != "prep" or not first_battle: return
+	ord_shape = k
+	render()
+
 func _on_hand(id: int) -> void:
 	if busy: return
 	if phase == "battle":
