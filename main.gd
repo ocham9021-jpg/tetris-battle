@@ -56,6 +56,7 @@ var phase_l: Label
 var shape_box: HBoxContainer
 var shape_l: Label
 var first_battle := true
+var on_col := {}
 
 var info_l: Label
 var hp_bar: ProgressBar
@@ -221,7 +222,7 @@ func _build_ui() -> void:
 	lp.add_child(log_l)
 	v.add_child(lp)
 
-	var rules := lbl("무기: 검 6 / 활 5(맨 뒤 적) / 지팡이 3(전체) / 창 5+옆 3 / 도끼 10(느림) / 망치 4+기절 / 단검 3(빠름) / 방패 막기 6 / 갑옷 계속 막기 1\n\n속성(공순블 안 칸마다): 불 화상 · 폭발 옆 적 2 · 풀 씨앗(2턴 뒤 4씩) · 벌레 치명타 30% · 물 적 공격 -2 · 어둠 다음 공격 빗나감 50% · 독 2 쌓기 · 저주 받는 피해 +30% · 바람 속도+1 · 얼음 적 속도-1 · 땅 막기 3 · 금속 속도-1 피해+50% · 빛 내 나쁜 상태 지우기 · 번개 무조건 먼저\n\n준비: 블록을 누르고 판의 빈칸을 누르면 그 칸을 덮도록 놓여요. 놓인 블록을 누르면 빠져요.\n전투: 매 턴 공격순서 블록이 랜덤으로 놓여요. 걸린 블록을 눌러 쓸지 고르고 공격! 같은 속도면 순서는 랜덤. 적을 누르면 공격 대상이 바뀌어요.", 13, MUTE)
+	var rules := lbl("무기: 검 6 / 활 5(맨 뒤 적) / 지팡이 3(전체) / 창 5+옆 3 / 도끼 10(느림) / 망치 4+기절 / 단검 3(빠름) / 방패 막기 6 / 갑옷 계속 막기 1\n\n속성(공순블 안에서 켠 색의 칸마다): 불 화상 · 폭발 옆 적 2 · 풀 씨앗(2턴 뒤 4씩) · 벌레 치명타 30% · 물 적 공격 -2 · 어둠 다음 공격 빗나감 50% · 독 2 쌓기 · 저주 받는 피해 +30% · 바람 속도+1 · 얼음 적 속도-1 · 땅 막기 3 · 금속 속도-1 피해+50% · 빛 내 나쁜 상태 지우기 · 번개 무조건 먼저\n\n준비: 블록을 누르고 판의 빈칸을 누르면 그 칸을 덮도록 놓여요. 놓인 블록을 누르면 빠져요.\n전투: 매 턴 공격순서 블록이 랜덤으로 놓여요. 걸린 칸의 속성은 처음엔 꺼져 있고, 칸을 누르면 그 색이 전부 켜져요. 블록 카드로 쓸 블록을 고르고 공격! 같은 속도면 순서는 랜덤. 적을 누르면 공격 대상이 바뀌어요.", 13, MUTE)
 	v.add_child(rules)
 
 	# 결과 창
@@ -359,6 +360,7 @@ func new_turn() -> void:
 		tg = _first_alive_idx()
 	tie = {}
 	use = {}
+	on_col = {}
 	for b in blocks:
 		tie["p%d" % b.id] = randf() * 0.5
 		var f = block_info(b)
@@ -390,19 +392,22 @@ func block_info(b: Dictionary):
 		return {"n": -1}
 	var ps: Array = place[b.id]
 	var at := []
+	var n := 0
 	for i in ps.size():
 		if ord.has(ps[i]):
-			at.append(b.cl[i].a)
-	if at.is_empty():
+			n += 1
+			if on_col.has(b.cl[i].k):
+				at.append(b.cl[i].a)
+	if n == 0:
 		return {"n": 0}
-	var s := at.size()
+	var s := n
 	for a in at:
 		if a == "바람": s += 1
 		if a == "금속": s -= 1
 	if b.w == "단검": s += 1
 	if b.w == "도끼": s -= 1
 	if "번개" in at: s = 99
-	return {"n": at.size(), "at": at, "spd": max(0, s)}
+	return {"n": n, "at": at, "spd": max(0, s)}
 
 func intent(e: Dictionary) -> String:
 	if e.hp <= 0: return "쓰러짐"
@@ -480,8 +485,10 @@ func render() -> void:
 				var bk: Dictionary = blocks[o.id]
 				fill = COL[bk.cl[o.i].k][1]
 				cb.text = "%s\n%s" % [bk.cl[o.i].a, bk.w]
-			if o != null and phase == "battle" and not use.has(o.id):
-				fill = Color(fill, 0.35)
+			if o != null and phase == "battle":
+				var ck: String = blocks[o.id].cl[o.i].k
+				if not use.has(o.id) or (inord and not on_col.has(ck)) or not inord:
+					fill = Color(fill, 0.35)
 			style_btn(cb, fill, ACC if inord else Color(0,0,0,0), 5 if inord else 0)
 
 	var parts := []
@@ -502,8 +509,10 @@ func render() -> void:
 		order_l.text = "준비 중: 블록을 판에 배치하세요. 전투에 들어가면 공격순서 블록이 랜덤으로 놓여요."
 		hint_l.text = "블록을 누르고 판의 빈칸을 누르면 그 칸을 덮도록 놓여요. 놓인 블록을 누르면 빠져요."
 	else:
-		order_l.text = "행동 순서: " + (" → ".join(parts) if parts.size() else "고른 블록이 없어요")
-		hint_l.text = "노란 테두리 = 공격순서 블록. 걸린 블록을 눌러 이번 턴에 쓸지 고르세요 (흐린 건 안 씀)."
+		var cols := []
+		for k in on_col: cols.append(COL[k][0])
+		order_l.text = "행동 순서: " + (" → ".join(parts) if parts.size() else "고른 블록이 없어요") + "\n켜진 색: " + (", ".join(cols) if cols.size() else "없음 (공순블 안 칸을 눌러 색을 켜요)")
+		hint_l.text = "노란 테두리 안 칸을 누르면 그 색이 전부 켜져요(한 번 더 누르면 꺼짐). 아래 블록 카드를 누르면 그 블록을 쓸지 고를 수 있어요."
 
 	for c in hand_box.get_children():
 		c.queue_free()
@@ -617,7 +626,11 @@ func _on_cell(r: int, c: int) -> void:
 	var m := occ()
 	var key := Vector2i(r, c)
 	if phase == "battle":
-		if m.has(key): _toggle_use(m[key].id)
+		if m.has(key) and ord.has(key):
+			var ck: String = blocks[m[key].id].cl[m[key].i].k
+			if on_col.has(ck): on_col.erase(ck)
+			else: on_col[ck] = true
+			render()
 		return
 	if m.has(key):
 		place.erase(m[key].id)
