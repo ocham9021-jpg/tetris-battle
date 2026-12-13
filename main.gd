@@ -59,6 +59,8 @@ var shape_box: HBoxContainer
 var shape_l: Label
 var first_battle := true
 var on_col := {}
+var col_p: PanelContainer
+var col_l: Label
 
 var info_l: Label
 var hp_bar: ProgressBar
@@ -177,6 +179,12 @@ func _build_ui() -> void:
 	order_l = lbl("", 14)
 	order_p.add_child(order_l)
 	v.add_child(order_p)
+
+	col_p = PanelContainer.new()
+	col_l = lbl("", 18)
+	col_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col_p.add_child(col_l)
+	v.add_child(col_p)
 
 	var bc := CenterContainer.new()
 	board = GridContainer.new()
@@ -410,6 +418,35 @@ func block_info(b: Dictionary):
 	if "번개" in at: s = 99
 	return {"n": n, "at": at, "spd": max(0, s)}
 
+func my_hits(ei: int) -> String:
+	var al := []
+	for i in ens.size():
+		if ens[i].hp > 0: al.append(i)
+	if al.is_empty(): return ""
+	var t: int = tg if (tg < ens.size() and ens[tg].hp > 0) else al[0]
+	var out := []
+	var n := 0
+	for id in order:
+		var f = block_info(blocks[id])
+		if f == null or f.n <= 0: continue
+		n += 1
+		var b: Dictionary = blocks[id]
+		var hits := []
+		match b.w:
+			"활": hits = [al[al.size() - 1]]
+			"지팡이": hits = al
+			"창":
+				hits = [t]
+				for i in al:
+					if i != t:
+						hits.append(i)
+						break
+			"방패", "갑옷": hits = []
+			_: hits = [t]
+		if ei in hits:
+			out.append("%d번 %s(%s)" % [n, b.w, b.s])
+	return ", ".join(out)
+
 func intent(e: Dictionary) -> String:
 	if e.hp <= 0: return "쓰러짐"
 	if e.stun: return "기절해서 쉼"
@@ -472,9 +509,10 @@ func render() -> void:
 		var e: Dictionary = ens[i]
 		var b := Button.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 110)
+		b.custom_minimum_size = Vector2(0, 130)
 		b.add_theme_font_size_override("font_size", 14)
-		b.text = "%s\n체력 %d/%d · 속도 %d\n▶ %s\n%s" % [e.n, max(0, e.hp), e.max, e.spd, intent(e), st_txt(e)]
+		var mh := my_hits(i)
+		b.text = "%s\n체력 %d/%d · 속도 %d\n▶ %s\n%s%s" % [e.n, max(0, e.hp), e.max, e.spd, intent(e), ("◀ 내 공격: " + mh) if mh != "" else "◀ 내 공격 없음", ("\n" + st_txt(e)) if st_txt(e) != "" else ""]
 		var col: Color = COL[e.k][1]
 		style_btn(b, PANEL if e.hp > 0 else Color(PANEL, 0.4), ACC if i == tg else col, 4 if i == tg else 2)
 		b.pressed.connect(_on_enemy.bind(i))
@@ -512,6 +550,14 @@ func render() -> void:
 		else:
 			parts.append("%s %d" % [ens[x.i].n, int(x.spd)])
 	en_box.visible = phase == "battle"
+	col_p.visible = phase == "battle"
+	if on_col.is_empty():
+		col_p.add_theme_stylebox_override("panel", sb(Color(0,0,0,0.3), 12, MUTE, 2))
+		col_l.text = "고른 색: 없음 — 빛나는 칸을 눌러 색을 골라요"
+	else:
+		var ck: String = on_col.keys()[0]
+		col_p.add_theme_stylebox_override("panel", sb(COL[ck][1], 12, Color.WHITE, 3))
+		col_l.text = "고른 색: %s (%s / %s)" % [COL[ck][0], COL[ck][2][0], COL[ck][2][1]]
 	shape_box.visible = phase == "prep" and first_battle
 	shape_l.visible = shape_box.visible
 	shape_l.text = "공격순서 블록 모양을 골라요 (처음 한 번만)" + ((" — 지금: " + ord_shape) if ord_shape != "" else "")
