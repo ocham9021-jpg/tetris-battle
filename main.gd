@@ -76,6 +76,8 @@ var info_l: Label
 var hp_bar: ProgressBar
 var pst_l: Label
 var en_box: HBoxContainer
+var stage: HBoxContainer
+var pl_box: VBoxContainer
 var order_l: Label
 var board: GridContainer
 var cells := []
@@ -180,9 +182,21 @@ func _build_ui() -> void:
 		shape_box.add_child(sbn)
 	v.add_child(shape_box)
 
+	# 전투 무대: 왼쪽 나, 오른쪽 적
+	stage = HBoxContainer.new()
+	stage.add_theme_constant_override("separation", 10)
+	pl_box = VBoxContainer.new()
+	pl_box.custom_minimum_size = Vector2(96, 0)
+	pl_box.add_theme_constant_override("separation", 4)
+	stage.add_child(pl_box)
+	var vs := lbl("VS", 16, MUTE)
+	vs.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	stage.add_child(vs)
 	en_box = HBoxContainer.new()
-	en_box.add_theme_constant_override("separation", 8)
-	v.add_child(en_box)
+	en_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	en_box.add_theme_constant_override("separation", 6)
+	stage.add_child(en_box)
+	v.add_child(stage)
 
 	order_p = PanelContainer.new()
 	order_p.add_theme_stylebox_override("panel", sb(PANEL))
@@ -465,7 +479,7 @@ func intent(e: Dictionary) -> String:
 	if e.hp <= 0: return "쓰러짐"
 	if e.stun: return "기절해서 쉼"
 	var d: int = max(0, e.atk + e.bonus - (2 if e.weak else 0))
-	var t := "나에게 공격 %d" % d
+	var t := "공격 %d" % d
 	match e.k:
 		"red": t += " + 화상"
 		"purple": t += " + 독"
@@ -516,22 +530,55 @@ func render() -> void:
 	if P.armor: ps += (" · " if ps != "" else "") + "갑옷%d" % P.armor
 	pst_l.text = ps
 
+	for c in pl_box.get_children():
+		c.queue_free()
+	pl_box.add_child(_bubble("방패 %d" % P.block if P.block > 0 else " ", Color("3c3480")))
+	var pb := PanelContainer.new()
+	pb.custom_minimum_size = Vector2(96, 96)
+	pb.add_theme_stylebox_override("panel", sb(Color("2f6fd6"), 14, Color.WHITE, 3))
+	var pn := lbl("나\n(플레이어)", 15)
+	pn.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pn.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	pb.add_child(pn)
+	pl_box.add_child(pb)
+	pl_box.add_child(_mini_hp(P.hp, P.max, Color("4ee07a")))
+	pl_box.add_child(lbl("%d/%d" % [max(0, P.hp), P.max], 12))
+	var pstx := st_txt(P)
+	if P.armor: pstx += (" · " if pstx != "" else "") + "갑옷%d" % P.armor
+	pl_box.add_child(lbl(pstx, 11, Color("ffb3b3")))
+
 	for c in en_box.get_children():
 		c.queue_free()
 	var reach_now := reachable(blocks[aim].w) if aim >= 0 else []
 	for e in alive():
-		var i: int = e.uid
+		var col_v := VBoxContainer.new()
+		col_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		col_v.add_theme_constant_override("separation", 4)
+		# 위: 이번 턴 행동
+		col_v.add_child(_bubble(intent(e), Color("7a1f2b")))
 		var b := Button.new()
-		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 150)
+		b.custom_minimum_size = Vector2(0, 96)
 		b.add_theme_font_size_override("font_size", 12)
-		var mh := my_hits(e)
-		b.text = "[%d번 자리]\n%s\n체력 %d/%d · 속도 %d\n▶ %s\n%s%s" % [pos_of(e), e.n, max(0, e.hp), e.max, e.spd, intent(e), ("◀ 내 공격: " + mh) if mh != "" else "◀ 내 공격 없음", ("\n" + st_txt(e)) if st_txt(e) != "" else ""]
+		b.text = "%d번\n%s\n속도 %d" % [pos_of(e), e.n, e.spd]
 		var col: Color = COL[e.k][1]
 		var can: bool = aim >= 0 and e in reach_now
-		style_btn(b, PANEL if (aim < 0 or can) else Color(PANEL, 0.35), ACC if can else col, 5 if can else 2)
-		b.pressed.connect(_on_enemy.bind(i))
-		en_box.add_child(b)
+		style_btn(b, Color(col, 0.55) if (aim < 0 or can) else Color(col, 0.2), ACC if can else Color.WHITE, 5 if can else 1)
+		b.pressed.connect(_on_enemy.bind(e.uid))
+		col_v.add_child(b)
+		col_v.add_child(_mini_hp(e.hp, e.max, Color("ff5c6c")))
+		var hl := lbl("%d/%d" % [max(0, e.hp), e.max], 11)
+		hl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		col_v.add_child(hl)
+		# 아래: 상태 이상
+		var stl := lbl(st_txt(e), 11, Color("ffb3b3"))
+		stl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		col_v.add_child(stl)
+		var mh := my_hits(e)
+		if mh != "":
+			var ml := lbl("◀ " + mh, 11, ACC)
+			ml.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			col_v.add_child(ml)
+		en_box.add_child(col_v)
 
 	var m := occ()
 	for r in 3:
@@ -564,7 +611,7 @@ func render() -> void:
 			parts.append("[내 %s %s]" % [x.b.w, "번개" if x.spd > 50 else str(int(x.spd))])
 		else:
 			parts.append("%s %d" % [x.e.n, int(x.spd)])
-	en_box.visible = phase == "battle"
+	stage.visible = phase == "battle"
 	col_p.visible = phase == "battle"
 	if on_col.is_empty():
 		col_p.add_theme_stylebox_override("panel", sb(Color(0,0,0,0.3), 12, MUTE, 2))
@@ -600,6 +647,24 @@ func render() -> void:
 	go_b.disabled = busy or (phase == "prep" and (place.is_empty() or ord_shape == ""))
 	rot_b.disabled = busy or sel < 0 or phase != "prep"
 	clr_b.disabled = busy or phase != "prep"
+
+func _bubble(t: String, c: Color) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", sb(c, 8))
+	var l := lbl(t, 11)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	p.add_child(l)
+	return p
+
+func _mini_hp(v: int, mx: int, c: Color) -> ProgressBar:
+	var pb := ProgressBar.new()
+	pb.show_percentage = false
+	pb.custom_minimum_size = Vector2(0, 10)
+	pb.max_value = mx
+	pb.value = max(0, v)
+	pb.add_theme_stylebox_override("background", sb(Color(0,0,0,0.4), 5))
+	pb.add_theme_stylebox_override("fill", sb(c, 5))
+	return pb
 
 func _hand_card(b: Dictionary) -> Button:
 	var btn := Button.new()
