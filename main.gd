@@ -31,6 +31,13 @@ const EN := [
 	["번개 정령","yellow",25,5,3,4], ["빛의 수호자","yellow",35,4,2,3], ["천둥 매","yellow",25,4,3,4],
 ]
 
+# 무기가 닿는 적 자리 (빈 배열: 지팡이=전체, 방패·갑옷=나)
+const REACH := {"검": [1, 2], "단검": [1, 2], "망치": [1, 2], "도끼": [1], "창": [1, 2, 3], "활": [2, 3, 4], "지팡이": [], "방패": [], "갑옷": []}
+# 이 순서에 쓰면 보너스
+const BONUS := {"검": 2, "활": 3, "지팡이": 3, "창": 2, "도끼": 3, "망치": 1, "단검": 1, "방패": 1, "갑옷": 2}
+const BONUS_TXT := {"검": "이번 턴 이미 맞은 적이면 피해 2배", "활": "4번 자리 적에게 피해 +3", "지팡이": "고른 색 효과가 적 전체에",
+	"창": "맞은 적을 뒤로 한 칸 밀기", "도끼": "피해 +5", "망치": "기절 확정 + 앞으로 당기기", "단검": "두 번 공격",
+	"방패": "막기 +4", "갑옷": "체력 3 회복"}
 const BG := Color("1b1640")
 const PANEL := Color("2a2360")
 const ACC := Color("ffd23f")
@@ -40,7 +47,10 @@ var P := {}
 var blocks := []
 var place := {}
 var ens := []
-var tg := 0
+var tgt := {}
+var aim := -1
+var uid_n := 0
+var hit_turn := {}
 var ord := {}
 var ord_shape := ""
 var busy := false
@@ -329,12 +339,12 @@ func start_battle() -> void:
 	first_battle = false
 	lg("공격순서 블록 모양: " + ord_shape)
 	ens = []
-	for _n in randi_range(1, 2):
+	for _n in randi_range(2, 4):
 		var e: Array = pick(EN)
-		ens.append({"n": e[0], "k": e[1], "hp": e[2], "max": e[2], "atk": e[3], "s0": e[4], "s1": e[5],
-			"spd": 0, "burn": 0, "poison": 0, "seed": 0, "seedT": 0, "curse": 0, "weak": 0,
+		uid_n += 1
+		ens.append({"uid": uid_n, "n": e[0], "k": e[1], "hp": e[2], "max": e[2], "atk": e[3], "s0": e[4], "s1": e[5],
+			"spd": 0, "tie": 0.0, "burn": 0, "poison": 0, "seed": 0, "seedT": 0, "curse": 0, "weak": 0,
 			"blind": false, "stun": false, "bonus": 0})
-	tg = 0
 	P.armor = 0
 	turn = 0
 	var names := []
@@ -366,25 +376,18 @@ func new_turn() -> void:
 			e.spd = randi_range(e.s0, e.s1)
 			if e.n == "바람 요정":
 				e.spd = min(4, e.spd + turn - 1)
-	if tg >= ens.size() or ens[tg].hp <= 0:
-		tg = _first_alive_idx()
 	tie = {}
 	use = {}
 	order = []
+	tgt = {}
+	aim = -1
+	hit_turn = {}
 	on_col = {}
-	for b in blocks:
-		pass
 	tie["p"] = randf() * 0.5
-	for i in ens.size():
-		tie["e%d" % i] = randf() * 0.5
+	for e in ens:
+		e.tie = randf() * 0.5
 	sel = -1
 	render()
-
-func _first_alive_idx() -> int:
-	for i in ens.size():
-		if ens[i].hp > 0:
-			return i
-	return 0
 
 func occ() -> Dictionary:
 	var m := {}
@@ -418,33 +421,44 @@ func block_info(b: Dictionary):
 	if "번개" in at: s = 99
 	return {"n": n, "at": at, "spd": max(0, s)}
 
-func my_hits(ei: int) -> String:
-	var al := []
-	for i in ens.size():
-		if ens[i].hp > 0: al.append(i)
-	if al.is_empty(): return ""
-	var t: int = tg if (tg < ens.size() and ens[tg].hp > 0) else al[0]
+func pos_of(e: Dictionary) -> int:
+	return alive().find(e) + 1
+
+func reachable(w: String) -> Array:
+	var al := alive()
+	if w == "방패" or w == "갑옷": return []
+	if w == "지팡이": return al
 	var out := []
-	var n := 0
-	for id in order:
-		var f = block_info(blocks[id])
-		if f == null or f.n <= 0: continue
-		n += 1
-		var b: Dictionary = blocks[id]
-		var hits := []
-		match b.w:
-			"활": hits = [al[al.size() - 1]]
-			"지팡이": hits = al
-			"창":
-				hits = [t]
-				for i in al:
-					if i != t:
-						hits.append(i)
-						break
-			"방패", "갑옷": hits = []
-			_: hits = [t]
-		if ei in hits:
-			out.append("%d번 %s(%s)" % [n, b.w, b.s])
+	for e in al:
+		if pos_of(e) in REACH[w]: out.append(e)
+	return out
+
+func enemy_by_uid(u: int):
+	for e in ens:
+		if e.uid == u: return e
+	return null
+
+func cur_target(b: Dictionary):
+	var r := reachable(b.w)
+	if r.is_empty(): return null
+	var e = enemy_by_uid(tgt.get(b.id, -1))
+	if e != null and e in r: return e
+	return r[0]
+
+func my_hits(e: Dictionary) -> String:
+	var out := []
+	for k in order.size():
+		var b: Dictionary = blocks[order[k]]
+		if b.w == "방패" or b.w == "갑옷": continue
+		var hit := false
+		if b.w == "지팡이":
+			hit = e.hp > 0
+		else:
+			var t = cur_target(b)
+			hit = t == e
+			if b.w == "창" and not hit and t != null:
+				hit = pos_of(e) == pos_of(t) + 1
+		if hit: out.append("%d번 %s(%s)" % [k + 1, b.w, b.s])
 	return ", ".join(out)
 
 func intent(e: Dictionary) -> String:
@@ -483,10 +497,9 @@ func queue() -> Array:
 		slots.sort()
 		slots.reverse()
 		for k in picked.size():
-			q.append({"t": "p", "b": picked[k], "spd": slots[k] + tie.get("p", 0.25) - k * 0.001})
-	for i in ens.size():
-		if ens[i].hp > 0:
-			q.append({"t": "e", "i": i, "spd": ens[i].spd + tie.get("e%d" % i, 0.0)})
+			q.append({"t": "p", "b": picked[k], "slot": order.find(picked[k].id) + 1, "spd": slots[k] + tie.get("p", 0.25) - k * 0.001, "key": "p%d" % picked[k].id})
+	for e in alive():
+		q.append({"t": "e", "e": e, "spd": e.spd + e.tie, "key": "e%d" % e.uid})
 	q.sort_custom(func(a, b): return a.spd > b.spd)
 	return q
 
@@ -505,16 +518,18 @@ func render() -> void:
 
 	for c in en_box.get_children():
 		c.queue_free()
-	for i in ens.size():
-		var e: Dictionary = ens[i]
+	var reach_now := reachable(blocks[aim].w) if aim >= 0 else []
+	for e in alive():
+		var i: int = e.uid
 		var b := Button.new()
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		b.custom_minimum_size = Vector2(0, 130)
-		b.add_theme_font_size_override("font_size", 14)
-		var mh := my_hits(i)
-		b.text = "%s\n체력 %d/%d · 속도 %d\n▶ %s\n%s%s" % [e.n, max(0, e.hp), e.max, e.spd, intent(e), ("◀ 내 공격: " + mh) if mh != "" else "◀ 내 공격 없음", ("\n" + st_txt(e)) if st_txt(e) != "" else ""]
+		b.custom_minimum_size = Vector2(0, 150)
+		b.add_theme_font_size_override("font_size", 12)
+		var mh := my_hits(e)
+		b.text = "[%d번 자리]\n%s\n체력 %d/%d · 속도 %d\n▶ %s\n%s%s" % [pos_of(e), e.n, max(0, e.hp), e.max, e.spd, intent(e), ("◀ 내 공격: " + mh) if mh != "" else "◀ 내 공격 없음", ("\n" + st_txt(e)) if st_txt(e) != "" else ""]
 		var col: Color = COL[e.k][1]
-		style_btn(b, PANEL if e.hp > 0 else Color(PANEL, 0.4), ACC if i == tg else col, 4 if i == tg else 2)
+		var can: bool = aim >= 0 and e in reach_now
+		style_btn(b, PANEL if (aim < 0 or can) else Color(PANEL, 0.35), ACC if can else col, 5 if can else 2)
 		b.pressed.connect(_on_enemy.bind(i))
 		en_box.add_child(b)
 
@@ -548,7 +563,7 @@ func render() -> void:
 		if x.t == "p":
 			parts.append("[내 %s %s]" % [x.b.w, "번개" if x.spd > 50 else str(int(x.spd))])
 		else:
-			parts.append("%s %d" % [ens[x.i].n, int(x.spd)])
+			parts.append("%s %d" % [x.e.n, int(x.spd)])
 	en_box.visible = phase == "battle"
 	col_p.visible = phase == "battle"
 	if on_col.is_empty():
@@ -572,7 +587,9 @@ func render() -> void:
 		var cols := []
 		for k in on_col: cols.append(COL[k][0])
 		order_l.text = "행동 순서: " + (" → ".join(parts) if parts.size() else "고른 블록이 없어요") + "\n쓸 색: " + (", ".join(cols) if cols.size() else "없음 (공순블 안 칸을 눌러 한 색을 골라요)")
-		hint_l.text = "노랗게 빛나는 칸 = 공격순서 블록. 그 안 칸을 누르면 그 색이 켜져요(한 턴에 한 색). 아래 블록 카드를 누른 순서가 내 공격 순서예요. 속도는 공순블에 걸린 칸 수로 정해져요."
+		hint_l.text = "노랗게 빛나는 칸 = 공격순서 블록. 그 안 칸을 누르면 그 색이 켜져요(한 턴에 한 색). 블록 카드를 누르면 순서에 들어가고, 노랗게 빛나는 적(닿는 적)을 눌러 대상을 정해요. 카드를 한 번 더 누르면 대상 다시 고르기, 또 누르면 빠져요."
+		if aim >= 0:
+			hint_l.text = "%d번 블록(%s)이 때릴 적을 골라요 — 노랗게 빛나는 적이 닿는 적이에요." % [aim + 1, blocks[aim].w]
 
 	for c in hand_box.get_children():
 		c.queue_free()
@@ -586,7 +603,7 @@ func render() -> void:
 
 func _hand_card(b: Dictionary) -> Button:
 	var btn := Button.new()
-	btn.custom_minimum_size = Vector2(150, 150)
+	btn.custom_minimum_size = Vector2(160, 200)
 	var used := place.has(b.id)
 	var hl: bool = sel == b.id or (phase == "battle" and use.has(b.id))
 	style_btn(btn, Color(PANEL, 0.5) if used and phase == "prep" else PANEL, ACC if hl else BLK[b.id], 5 if hl else 2)
@@ -635,7 +652,14 @@ func _hand_card(b: Dictionary) -> Button:
 	if f != null:
 		if f.n < 0: st = "판에 놓임"
 		elif f.n == 0: st = "공순블에 안 걸림"
-		else: st = ("순서 %d번" % (order.find(b.id) + 1)) if use.has(b.id) else "눌러서 순서 넣기"
+		else:
+			if use.has(b.id):
+				var tt0 = cur_target(b)
+				st = "순서 %d번 → %s" % [order.find(b.id) + 1, "나" if b.w in ["방패", "갑옷"] else ("전체" if b.w == "지팡이" else (tt0.n if tt0 != null else "닿는 적 없음"))]
+				if order.find(b.id) + 1 == BONUS[b.w]: st += "\n★ 보너스!"
+			else:
+				st = "눌러서 순서 넣기"
+	st += "\n%d번에 쓰면: %s" % [BONUS[b.w], BONUS_TXT[b.w]]
 	var s_l := lbl(st, 12, MUTE)
 	s_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	s_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -669,20 +693,30 @@ func _on_clear() -> void:
 	place = {}
 	render()
 
-func _on_enemy(i: int) -> void:
-	if ens[i].hp > 0:
-		tg = i
-		render()
+func _on_enemy(u: int) -> void:
+	if busy or aim < 0: return
+	var e = enemy_by_uid(u)
+	if e == null or not (e in reachable(blocks[aim].w)): return
+	tgt[aim] = u
+	aim = -1
+	render()
 
 func _toggle_use(id: int) -> void:
 	var f = block_info(blocks[id])
 	if f == null or f.n <= 0: return
+	var self_or_all: bool = blocks[id].w in ["방패", "갑옷", "지팡이"]
 	if use.has(id):
-		use.erase(id)
-		order.erase(id)
+		if aim != id and not self_or_all:
+			aim = id
+		else:
+			use.erase(id)
+			order.erase(id)
+			tgt.erase(id)
+			aim = -1
 	else:
 		use[id] = true
 		order.append(id)
+		aim = -1 if self_or_all else id
 	render()
 
 func _on_cell(r: int, c: int) -> void:
@@ -746,17 +780,22 @@ func hit_p(d: int, why := "") -> void:
 	P.hp -= d
 	lg("내가 %d 피해%s%s" % [d, (" (%d 막음)" % bl) if bl else "", (" - " + why) if why != "" else ""])
 
-func p_act(b: Dictionary) -> void:
+func swap_pos(e: Dictionary, step: int) -> void:
+	var al := alive()
+	var i := al.find(e)
+	var j := i + step
+	if i < 0 or j < 0 or j >= al.size(): return
+	var other: Dictionary = al[j]
+	var a := ens.find(e)
+	var c := ens.find(other)
+	ens[a] = other
+	ens[c] = e
+
+func p_act(b: Dictionary, slot: int) -> void:
 	var f = block_info(b)
 	if f == null or f.n == 0: return
 	var at: Array = f.at
-	var t: Dictionary
-	if tg < ens.size() and ens[tg].hp > 0:
-		t = ens[tg]
-	else:
-		var al0 := alive()
-		if al0.is_empty(): return
-		t = al0[0]
+	var bonus: bool = slot == BONUS[b.w]
 	var mul := 1.0
 	for a in at:
 		if a == "금속": mul *= 1.5
@@ -766,53 +805,84 @@ func p_act(b: Dictionary) -> void:
 			lg("벌침 치명타!")
 			break
 	var dm := func(n: int) -> int: return max(0, roundi(n * mul) - (2 if P.weak else 0))
-	lg("▶ 내 %s 발동 (%s)" % [b.w, ",".join(at)])
-	var al := alive()
+	lg("▶ %d번 %s 발동%s (%s)" % [slot, b.w, " ★" if bonus else "", ",".join(at)])
+	var t = cur_target(b)
+	if t == null and not (b.w in ["방패", "갑옷"]):
+		lg("닿는 적이 없어요")
+		return
 	match b.w:
-		"검": hit_e(t, dm.call(6))
+		"검":
+			var d: int = dm.call(6)
+			if bonus and hit_turn.has(t.uid): d *= 2
+			hit_e(t, d)
 		"활":
-			t = al[al.size() - 1]
-			hit_e(t, dm.call(5))
+			hit_e(t, dm.call(5) + (3 if bonus and pos_of(t) == 4 else 0))
 		"지팡이":
-			for e in al: hit_e(e, dm.call(3))
+			for e in alive(): hit_e(e, dm.call(3))
 		"창":
+			var p0 := pos_of(t)
 			hit_e(t, dm.call(5))
+			var al := alive()
+			var nxt = null
 			for e in al:
-				if e != t:
-					hit_e(e, dm.call(3))
-					break
-		"도끼": hit_e(t, dm.call(10))
+				if pos_of(e) == p0 + 1 and e != t: nxt = e
+			if nxt != null: hit_e(nxt, dm.call(3), "관통")
+			if bonus and t.hp > 0:
+				swap_pos(t, 1)
+				lg(t.n + " 뒤로 밀림")
+		"도끼":
+			hit_e(t, dm.call(10) + (5 if bonus else 0))
 		"망치":
 			hit_e(t, dm.call(4))
-			t.stun = true
-			lg(t.n + " 기절")
-		"단검": hit_e(t, dm.call(3))
+			if t.hp > 0 and (bonus or randf() < 0.5):
+				t.stun = true
+				lg(t.n + " 기절")
+			if bonus and t.hp > 0:
+				swap_pos(t, -1)
+				lg(t.n + " 앞으로 당겨짐")
+		"단검":
+			hit_e(t, dm.call(3))
+			if bonus: hit_e(t, dm.call(3), "두 번째")
 		"방패":
-			P.block += 6
-			lg("방패로 6 막기 준비")
+			var bl := 10 if bonus else 6
+			P.block += bl
+			lg("방패로 %d 막기 준비" % bl)
 		"갑옷":
 			if P.armor < 3: P.armor += 1
 			lg("갑옷 %d" % P.armor)
+			if bonus:
+				P.hp = min(P.max, P.hp + 3)
+				lg("체력 3 회복")
+	if t != null: hit_turn[t.uid] = true
+	var targets := []
+	if b.w == "지팡이":
+		if bonus: targets = alive()
+		elif alive().size() > 0: targets = [alive()[0]]
+	elif t != null and t.hp > 0:
+		targets = [t]
 	for a in at:
 		match a:
-			"불": t.burn += 2
-			"폭발":
-				for e in alive():
-					if e != t: hit_e(e, 2, "폭발")
-			"풀":
-				t.seed += 1
-				if t.seedT == 0: t.seedT = 2
-			"물": t.weak = 2
-			"어둠": t.blind = true
-			"독": t.poison += 2
-			"저주": t.curse = 2
-			"얼음": t.spd = max(0, t.spd - 1)
 			"땅": P.block += 3
 			"빛":
 				P.burn = 0
 				P.poison = 0
 				P.weak = 0
 				lg("빛: 나쁜 상태 지움")
+			"폭발":
+				if t != null:
+					for e in alive():
+						if e != t: hit_e(e, 2, "폭발")
+		for tt in targets:
+			match a:
+				"불": tt.burn += 2
+				"풀":
+					tt.seed += 1
+					if tt.seedT == 0: tt.seedT = 2
+				"물": tt.weak = 2
+				"어둠": tt.blind = true
+				"독": tt.poison += 2
+				"저주": tt.curse = 2
+				"얼음": tt.spd = max(0, tt.spd - 1)
 
 func e_act(e: Dictionary) -> void:
 	if e.hp <= 0: return
@@ -878,18 +948,19 @@ func _on_go() -> void:
 		return
 	busy = true
 	sel = -1
+	aim = -1
 	render()
 	lg("── %d턴 ──" % turn)
 	var done := {}
 	while true:
-		var q := queue().filter(func(x): return not done.has(("p%d" % x.b.id) if x.t == "p" else ("e%d" % x.i)))
+		var q := queue().filter(func(x): return not done.has(x.key))
 		if q.is_empty(): break
 		var x: Dictionary = q[0]
-		done[("p%d" % x.b.id) if x.t == "p" else ("e%d" % x.i)] = true
+		done[x.key] = true
 		if x.t == "p":
-			p_act(x.b)
+			p_act(x.b, x.slot)
 		else:
-			e_act(ens[x.i])
+			e_act(x.e)
 		render()
 		await wait(0.5)
 		if is_over():
