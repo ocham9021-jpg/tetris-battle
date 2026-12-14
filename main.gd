@@ -353,7 +353,7 @@ func start_battle() -> void:
 	first_battle = false
 	lg("공격순서 블록 모양: " + ord_shape)
 	ens = []
-	for _n in randi_range(2, 4):
+	for _n in randi_range(1, 3):
 		var e: Array = pick(EN)
 		uid_n += 1
 		ens.append({"uid": uid_n, "n": e[0], "k": e[1], "hp": e[2], "max": e[2], "atk": e[3], "s0": e[4], "s1": e[5],
@@ -442,10 +442,7 @@ func reachable(w: String) -> Array:
 	var al := alive()
 	if w == "방패" or w == "갑옷": return []
 	if w == "지팡이": return al
-	var out := []
-	for e in al:
-		if pos_of(e) in REACH[w]: out.append(e)
-	return out
+	return al
 
 func enemy_by_uid(u: int):
 	for e in ens:
@@ -559,7 +556,7 @@ func render() -> void:
 		var b := Button.new()
 		b.custom_minimum_size = Vector2(0, 96)
 		b.add_theme_font_size_override("font_size", 12)
-		b.text = "%d번\n%s\n속도 %d" % [pos_of(e), e.n, e.spd]
+		b.text = "%s\n속도 %d" % [e.n, e.spd]
 		var col: Color = COL[e.k][1]
 		var can: bool = aim >= 0 and e in reach_now
 		style_btn(b, Color(col, 0.55) if (aim < 0 or can) else Color(col, 0.2), ACC if can else Color.WHITE, 5 if can else 1)
@@ -634,9 +631,9 @@ func render() -> void:
 		var cols := []
 		for k in on_col: cols.append(COL[k][0])
 		order_l.text = "행동 순서: " + (" → ".join(parts) if parts.size() else "고른 블록이 없어요") + "\n쓸 색: " + (", ".join(cols) if cols.size() else "없음 (공순블 안 칸을 눌러 한 색을 골라요)")
-		hint_l.text = "노랗게 빛나는 칸 = 공격순서 블록. 그 안 칸을 누르면 그 색이 켜져요(한 턴에 한 색). 블록 카드를 누르면 순서에 들어가고, 노랗게 빛나는 적(닿는 적)을 눌러 대상을 정해요. 카드를 한 번 더 누르면 대상 다시 고르기, 또 누르면 빠져요."
+		hint_l.text = "노랗게 빛나는 칸 = 공격순서 블록. 그 안 칸을 누르면 그 색이 켜져요(한 턴에 한 색). 블록 카드를 누르면 순서에 들어가고, 공격할 적을 눌러 대상을 정해요. 카드를 한 번 더 누르면 대상 다시 고르기, 또 누르면 빠져요."
 		if aim >= 0:
-			hint_l.text = "%d번 블록(%s)이 때릴 적을 골라요 — 노랗게 빛나는 적이 닿는 적이에요." % [aim + 1, blocks[aim].w]
+			hint_l.text = "%d번 블록(%s)이 때릴 적을 눌러요." % [aim + 1, blocks[aim].w]
 
 	for c in hand_box.get_children():
 		c.queue_free()
@@ -668,7 +665,7 @@ func _mini_hp(v: int, mx: int, c: Color) -> ProgressBar:
 
 func _hand_card(b: Dictionary) -> Button:
 	var btn := Button.new()
-	btn.custom_minimum_size = Vector2(160, 200)
+	btn.custom_minimum_size = Vector2(160, 170)
 	var used := place.has(b.id)
 	var hl: bool = sel == b.id or (phase == "battle" and use.has(b.id))
 	style_btn(btn, Color(PANEL, 0.5) if used and phase == "prep" else PANEL, ACC if hl else BLK[b.id], 5 if hl else 2)
@@ -721,10 +718,8 @@ func _hand_card(b: Dictionary) -> Button:
 			if use.has(b.id):
 				var tt0 = cur_target(b)
 				st = "순서 %d번 → %s" % [order.find(b.id) + 1, "나" if b.w in ["방패", "갑옷"] else ("전체" if b.w == "지팡이" else (tt0.n if tt0 != null else "닿는 적 없음"))]
-				if order.find(b.id) + 1 == BONUS[b.w]: st += "\n★ 보너스!"
 			else:
 				st = "눌러서 순서 넣기"
-	st += "\n%d번에 쓰면: %s" % [BONUS[b.w], BONUS_TXT[b.w]]
 	var s_l := lbl(st, 12, MUTE)
 	s_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	s_l.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -860,7 +855,7 @@ func p_act(b: Dictionary, slot: int) -> void:
 	var f = block_info(b)
 	if f == null or f.n == 0: return
 	var at: Array = f.at
-	var bonus: bool = slot == BONUS[b.w]
+	var bonus := false
 	var mul := 1.0
 	for a in at:
 		if a == "금속": mul *= 1.5
@@ -870,7 +865,7 @@ func p_act(b: Dictionary, slot: int) -> void:
 			lg("벌침 치명타!")
 			break
 	var dm := func(n: int) -> int: return max(0, roundi(n * mul) - (2 if P.weak else 0))
-	lg("▶ %d번 %s 발동%s (%s)" % [slot, b.w, " ★" if bonus else "", ",".join(at)])
+	lg("▶ %d번 %s 발동 (%s)" % [slot, b.w, ",".join(at)])
 	var t = cur_target(b)
 	if t == null and not (b.w in ["방패", "갑옷"]):
 		lg("닿는 적이 없어요")
